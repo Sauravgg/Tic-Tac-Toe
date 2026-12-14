@@ -9,6 +9,8 @@
   <!-- Firebase SDKs -->
   <script src="https://www.gstatic.com/firebasejs/9.18.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.18.0/firebase-firestore-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.18.0/firebase-auth-compat.js"></script>
+  <script src="firebase-config.js"></script>
 </head>
 <body>
   <div class="container">
@@ -40,7 +42,7 @@
 
     <!-- Game Status -->
     <div class="game-status">
-      <div id="status">Player X's Turn</div>
+      <div id="status" role="status" aria-live="polite">Player X's Turn</div>
     </div>
 
     <!-- Scoreboard -->
@@ -61,15 +63,15 @@
 
     <!-- Game Board -->
     <div class="board" id="board">
-      <div class="cell" data-index="0"></div>
-      <div class="cell" data-index="1"></div>
-      <div class="cell" data-index="2"></div>
-      <div class="cell" data-index="3"></div>
-      <div class="cell" data-index="4"></div>
-      <div class="cell" data-index="5"></div>
-      <div class="cell" data-index="6"></div>
-      <div class="cell" data-index="7"></div>
-      <div class="cell" data-index="8"></div>
+      <button class="cell" type="button" data-index="0" aria-label="Cell 1, empty"></button>
+      <button class="cell" type="button" data-index="1" aria-label="Cell 2, empty"></button>
+      <button class="cell" type="button" data-index="2" aria-label="Cell 3, empty"></button>
+      <button class="cell" type="button" data-index="3" aria-label="Cell 4, empty"></button>
+      <button class="cell" type="button" data-index="4" aria-label="Cell 5, empty"></button>
+      <button class="cell" type="button" data-index="5" aria-label="Cell 6, empty"></button>
+      <button class="cell" type="button" data-index="6" aria-label="Cell 7, empty"></button>
+      <button class="cell" type="button" data-index="7" aria-label="Cell 8, empty"></button>
+      <button class="cell" type="button" data-index="8" aria-label="Cell 9, empty"></button>
     </div>
 
     <!-- Reset Button -->
