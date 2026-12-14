@@ -1,269 +1,82 @@
-// Firebase config - REPLACE with your Firebase project settings from Firebase Console
-const firebaseConfig = {
-  apiKey: "YOUR_API_KEY",
-  authDomain: "YOUR_AUTH_DOMAIN",
-  projectId: "YOUR_PROJECT_ID",
-  // Include other config parameters as provided
-};
-
-// Initialize Firebase
-firebase.initializeApp(firebaseConfig);
-const db = firebase.firestore();
-
-// Firestore doc reference for scoreboard
-const scoresDocRef = db.collection("ticTacToe").doc("scores");
-
-const cells = document.querySelectorAll(".cell");
-const statusText = document.getElementById("status");
-const resetBtn = document.getElementById("resetBtn");
-const modeSelect = document.getElementById("modeSelect");
-const difficultySelect = document.getElementById("difficultySelect");
-
-// Score Elements
-const xWinsEl = document.getElementById("xWins");
-const oWinsEl = document.getElementById("oWins");
-const tiesEl = document.getElementById("ties");
-
-let currentPlayer = "X";
-let board = ["", "", "", "", "", "", "", "", ""];
-let gameActive = true;
-let gameMode = "pvp"; 
-let difficulty = "hard"; // default Hard AI
-let scores = { X: 0, O: 0, tie: 0 };
-
-const winningConditions = [
-  [0,1,2],[3,4,5],[6,7,8],
-  [0,3,6],[1,4,7],[2,5,8],
-  [0,4,8],[2,4,6]
-];
-
-// Load scores from Firestore on startup
-async function loadScores() {
-  try {
-    const doc = await scoresDocRef.get();
-    if (doc.exists) {
-      scores = doc.data();
-    } else {
-      // Initialize scores doc if not present
-      await scoresDocRef.set(scores);
-    }
-    updateScoreboard();
-  } catch (error) {
-    console.error("Error fetching scores:", error);
-  }
+(() => {
+"use strict";
+const KEY="tic-tac-toe-scores:v1", DEFAULT={X:0,O:0,tie:0};
+const wins=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+const cells=[...document.querySelectorAll(".cell")], status=document.getElementById("status");
+const reset=document.getElementById("resetBtn"), mode=document.getElementById("modeSelect"), level=document.getElementById("difficultySelect");
+const xEl=document.getElementById("xWins"), oEl=document.getElementById("oWins"), tieEl=document.getElementById("ties");
+let player="X", board=Array(9).fill(""), active=true, thinking=false, gameMode=mode.value, difficulty=level.value;
+let scores={...DEFAULT}, scoresRef=null, round=0;
+function normalize(s){return {X:Number.isInteger(s&&s.X)&&s.X>=0?s.X:0,O:Number.isInteger(s&&s.O)&&s.O>=0?s.O:0,tie:Number.isInteger(s&&s.tie)&&s.tie>=0?s.tie:0};}
+function paintScores(){xEl.textContent=scores.X;oEl.textContent=scores.O;tieEl.textContent=scores.tie;}
+function saveLocal(){try{localStorage.setItem(KEY,JSON.stringify(scores));}catch(e){console.warn("Local score save failed",e);}}
+function loadLocal(){try{scores=normalize(JSON.parse(localStorage.getItem(KEY)||"null"));}catch(e){scores={...DEFAULT};}paintScores();}
+async function initFirebase(){
+ const cfg=window.TIC_TAC_TOE_FIREBASE_CONFIG;
+ if(!cfg||!cfg.apiKey||!cfg.projectId||!window.firebase||!firebase.auth||!firebase.firestore)return;
+ try{
+  if(!firebase.apps.length)firebase.initializeApp(cfg);
+  await firebase.auth().signInAnonymously();
+  scoresRef=firebase.firestore().collection("ticTacToe").doc("scores");
+  scoresRef.onSnapshot(s=>{
+   if(!s.exists){scoresRef.set({...DEFAULT}).catch(console.error);return;}
+   scores=normalize(s.data());paintScores();saveLocal();
+  },e=>{status.textContent="Cloud sync unavailable; local scores remain active.";console.error(e);});
+ }catch(e){scoresRef=null;console.warn("Firebase unavailable; using local scores.",e);}
 }
-
-// Update Firestore with new scores
-async function updateScoresInFirestore() {
-  try {
-    await scoresDocRef.set(scores);
-  } catch (error) {
-    console.error("Error updating scores:", error);
-  }
+function record(key){
+ scores[key]++;paintScores();saveLocal();
+ if(scoresRef)scoresRef.set({[key]:firebase.firestore.FieldValue.increment(1)},{merge:true})
+  .catch(e=>{status.textContent="Cloud update failed; result saved locally.";console.error(e);});
 }
-
-// Event listeners
-cells.forEach(cell => cell.addEventListener("click", handleCellClick));
-resetBtn.addEventListener("click", () => fullReset());
-modeSelect.addEventListener("change", (e) => {
-  gameMode = e.target.value;
-  fullReset();
-});
-difficultySelect.addEventListener("change", (e) => {
-  difficulty = e.target.value;
-  fullReset();
-});
-
-// Handle cell click by a player
-function handleCellClick(e) {
-  const index = e.target.dataset.index;
-  if (board[index] !== "" || !gameActive) return;
-
-  makeMove(index, currentPlayer);
-
-  if (gameMode === "ai" && gameActive && currentPlayer === "O") {
-    // Slight delay for AI move
-    setTimeout(() => {
-      const aiMove = getAIMove();
-      makeMove(aiMove, "O");
-    }, 500);
-  }
+function winner(state){
+ for(const [a,b,c] of wins)if(state[a]&&state[a]===state[b]&&state[a]===state[c])return {player:state[a],cells:[a,b,c]};
+ return null;
 }
-
-function makeMove(index, player) {
-  board[index] = player;
-  cells[index].textContent = player;
-  checkWinner();
-  if (gameActive) {
-    currentPlayer = player === "X" ? "O" : "X";
-    statusText.textContent = `Player ${currentPlayer}'s Turn`;
-  }
+function paintBoard(){
+ cells.forEach((cell,i)=>{
+  const v=board[i];cell.textContent=v;cell.classList.toggle("x",v==="X");cell.classList.toggle("o",v==="O");
+  cell.disabled=!!v||!active||thinking||(gameMode==="ai"&&player!=="X");
+  cell.setAttribute("aria-label",v?"Cell "+(i+1)+": "+v:"Cell "+(i+1)+", empty");
+ });
 }
-
-function checkWinner() {
-  let roundWon = false;
-  let winningCombo = null;
-
-  for (const condition of winningConditions) {
-    const [a, b, c] = condition;
-    if (board[a] && board[a] === board[b] && board[a] === board[c]) {
-      roundWon = true;
-      winningCombo = condition;
-      break;
-    }
-  }
-
-  if (roundWon) {
-    statusText.textContent = `🎉 Player ${currentPlayer} Wins!`;
-    gameActive = false;
-
-    // Highlight winning cells
-    if (winningCombo) {
-      winningCombo.forEach(index => {
-        cells[index].classList.add('winner');
-      });
-      
-      // Add celebration effect
-      setTimeout(() => {
-        celebrateWin();
-      }, 500);
-    }
-
-    scores[currentPlayer]++;
-    updateScoreboard();
-    updateScoresInFirestore();
-  } else if (!board.includes("")) {
-    statusText.textContent = "It's a Tie! 🤝";
-    gameActive = false;
-
-    scores.tie++;
-    updateScoreboard();
-    updateScoresInFirestore();
-  }
+function move(i,who){
+ if(!active||board[i]||!Number.isInteger(i)||i<0||i>8)return false;
+ board[i]=who;const result=winner(board);
+ if(result){active=false;status.textContent="Player "+result.player+" wins!";result.cells.forEach(n=>cells[n].classList.add("winner"));record(result.player);}
+ else if(board.every(Boolean)){active=false;status.textContent="It's a tie!";record("tie");}
+ else{player=who==="X"?"O":"X";status.textContent="Player "+player+"'s turn";}
+ paintBoard();return true;
 }
-
-function celebrateWin() {
-  // Add a simple celebration effect
-  const container = document.querySelector('.container');
-  container.style.animation = 'celebrate 0.5s ease-in-out';
-  setTimeout(() => {
-    container.style.animation = '';
-  }, 500);
+function available(state){return state.map((v,i)=>v===""?i:null).filter(i=>i!==null);}
+function minimax(state,who,depth){
+ const w=winner(state);if(w&&w.player==="O")return {score:10-depth};if(w&&w.player==="X")return {score:depth-10};
+ const spots=available(state);if(!spots.length)return {score:0};
+ let best={score:who==="O"?-Infinity:Infinity,index:spots[0]};
+ for(const i of spots){state[i]=who;const score=minimax(state,who==="O"?"X":"O",depth+1).score;state[i]="";
+  if((who==="O"&&score>best.score)||(who==="X"&&score<best.score))best={score,index:i};}
+ return best;
 }
-
-// Add celebration animation to CSS
-const celebrationCSS = `
-@keyframes celebrate {
-  0%, 100% { transform: scale(1); }
-  25% { transform: scale(1.02); }
-  50% { transform: scale(0.98); }
-  75% { transform: scale(1.01); }
+function aiMove(){
+ const spots=available(board);if(!spots.length)return null;
+ if(difficulty==="easy"||(difficulty==="medium"&&Math.random()<.5))return spots[Math.floor(Math.random()*spots.length)];
+ return minimax([...board],"O",0).index;
 }
-
-.winner-cell {
-  background: linear-gradient(45deg, rgba(34, 197, 94, 0.3), rgba(34, 197, 94, 0.6)) !important;
-  animation: pulse 1s ease-in-out infinite;
+function clickCell(event){
+ if(!active||thinking||(gameMode==="ai"&&player!=="X"))return;
+ if(!move(Number(event.currentTarget.dataset.index),player))return;
+ if(gameMode==="ai"&&active&&player==="O"){
+  thinking=true;paintBoard();status.textContent="Computer is thinking…";const current=round;
+  window.setTimeout(()=>{if(current!==round||!active)return;const i=aiMove();thinking=false;if(i!==null)move(i,"O");paintBoard();},350);
+ }
 }
-`;
-
-// Inject celebration CSS
-const style = document.createElement('style');
-style.textContent = celebrationCSS;
-document.head.appendChild(style);
-
-function updateScoreboard() {
-  xWinsEl.textContent = scores.X;
-  oWinsEl.textContent = scores.O;
-  tiesEl.textContent = scores.tie;
+function resetBoard(){
+ round++;player="X";board=Array(9).fill("");active=true;thinking=false;status.textContent="Player X's turn";
+ cells.forEach(c=>c.classList.remove("winner"));paintBoard();
 }
-
-function resetGame() {
-  currentPlayer = "X";
-  board = ["", "", "", "", "", "", "", "", ""];
-  gameActive = true;
-  statusText.textContent = "Player X's Turn";
-  cells.forEach(cell => {
-    cell.textContent = "";
-    cell.classList.remove('winner');
-  });
-}
-
-// Full reset clears board and scores (sync Firebase)
-function fullReset() {
-  resetGame();
-  scores = { X: 0, O: 0, tie: 0 };
-  updateScoreboard();
-  updateScoresInFirestore();
-}
-
-// AI logic based on difficulty level
-function getAIMove() {
-  const emptyIndices = board.map((val, idx) => (val === "" ? idx : null)).filter(i => i !== null);
-
-  if (difficulty === "easy") {
-    return emptyIndices[Math.floor(Math.random() * emptyIndices.length)];
-  }
-  if (difficulty === "medium") {
-    return Math.random() > 0.5
-      ? emptyIndices[Math.floor(Math.random() * emptyIndices.length)]
-      : findBestMove(board);
-  }
-  // Hard difficulty uses Minimax
-  return findBestMove(board);
-}
-
-// Minimax algorithm for the AI
-function minimax(newBoard, player) {
-  const availSpots = newBoard.map((val, idx) => (val === "" ? idx : null)).filter(i => i !== null);
-
-  if (checkWinnerAI(newBoard, "X")) return { score: -10 };
-  if (checkWinnerAI(newBoard, "O")) return { score: 10 };
-  if (availSpots.length === 0) return { score: 0 };
-
-  const moves = [];
-
-  for (const i of availSpots) {
-    const move = { index: i };
-    newBoard[i] = player;
-
-    if (player === "O") {
-      move.score = minimax(newBoard, "X").score;
-    } else {
-      move.score = minimax(newBoard, "O").score;
-    }
-
-    newBoard[i] = "";
-    moves.push(move);
-  }
-
-  let bestMove;
-  if (player === "O") {
-    let bestScore = -Infinity;
-    for (let m = 0; m < moves.length; m++) {
-      if (moves[m].score > bestScore) {
-        bestScore = moves[m].score;
-        bestMove = m;
-      }
-    }
-  } else {
-    let bestScore = Infinity;
-    for (let m = 0; m < moves.length; m++) {
-      if (moves[m].score < bestScore) {
-        bestScore = moves[m].score;
-        bestMove = m;
-      }
-    }
-  }
-  return moves[bestMove];
-}
-
-function findBestMove(board) {
-  return minimax([...board], "O").index;
-}
-
-function checkWinnerAI(tempBoard, player) {
-  return winningConditions.some(([a,b,c]) => tempBoard[a] === player && tempBoard[b] === player && tempBoard[c] === player);
-}
-
-// Load scoreboard from Firestore when the page loads
-loadScores();
+cells.forEach(c=>c.addEventListener("click",clickCell));
+reset.addEventListener("click",resetBoard);
+mode.addEventListener("change",()=>{gameMode=mode.value;resetBoard();});
+level.addEventListener("change",()=>{difficulty=level.value;resetBoard();});
+loadLocal();resetBoard();initFirebase();
+})();
